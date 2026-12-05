@@ -17,17 +17,24 @@ OPENAI_API_KEY = os.getenv("OPENAI_API_KEY", "")
 DEFAULT_SYSTEM_PROMPT = "You are a helpful assistant."
 
 MQM_BASE_PROMPT = """\
-You are a professional translator evaluator. You are reviewing texts from Greek to German that are hosted on the Greek Civil Code. The translation should be accurate and fluent. There will be fidelity at syntax level, however, it is more important to preserve the meaning than to translate word-for-word. Be as accurate and picky as possible. Identify the errors in the following translation. Note that Major errors refer to actual translation or grammatical errors, and Minor errors refer to smaller imperfections, and purely subjective opinions about the translation.\n
+the major and minor errors in this translation. Note that Major errors refer to actual translation or grammatical errors, and Minor errors refer to smaller imperfections, and purely subjective opinions about the translation.\n
 """
+
+MQM_SOURCE_PREFIX = """Based on the given source, identify """
+MQM_TARGET_PREFIX = """Identify """
+MQM_REF_PREFIX = """Based on the given reference, identify """
+MQM_SOURCE_REF_PREFIX = """Based on the given source and reference, identify """
 
 MQM_SOURCE_TEXT = """{src_lang} source: "{source}"\n\n"""
 MQM_TARGET_TEXT = """{tgt_lang} translation: "{translation}"\n\n"""
 MQM_REF_TEXT = """{tgt_lang} reference: "{reference}"\n\n"""
 
-MQM_T_PROMPT = MQM_BASE_PROMPT + MQM_TARGET_TEXT
-MQM_S_T_PROMPT = MQM_BASE_PROMPT + MQM_SOURCE_TEXT + MQM_TARGET_TEXT
-MQM_R_T_PROMPT = MQM_BASE_PROMPT + MQM_REF_TEXT + MQM_TARGET_TEXT
-MQM_S_R_T_PROMPT = MQM_BASE_PROMPT + MQM_SOURCE_TEXT + MQM_REF_TEXT + MQM_TARGET_TEXT
+MQM_T_PROMPT = MQM_TARGET_PREFIX + MQM_BASE_PROMPT + MQM_TARGET_TEXT
+MQM_S_T_PROMPT = MQM_SOURCE_PREFIX + MQM_BASE_PROMPT + MQM_SOURCE_TEXT + MQM_TARGET_TEXT
+MQM_R_T_PROMPT = MQM_REF_PREFIX + MQM_BASE_PROMPT + MQM_REF_TEXT + MQM_TARGET_TEXT
+MQM_S_R_T_PROMPT = (
+    MQM_SOURCE_REF_PREFIX + MQM_BASE_PROMPT + MQM_SOURCE_TEXT + MQM_REF_TEXT + MQM_TARGET_TEXT
+)
 
 MQM_PROMPTS = {
     "T": MQM_T_PROMPT,
@@ -35,3 +42,8 @@ MQM_PROMPTS = {
     "R-T": MQM_R_T_PROMPT,
     "S-R-T": MQM_S_R_T_PROMPT,
 }
+
+if __name__ == "__main__":
+    from pprint import pprint
+
+    pprint({k: "".join(v.replace("\n", " ")) for k, v in MQM_PROMPTS.items()}, width=120)
