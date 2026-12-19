@@ -14,6 +14,10 @@ dependencies = [
 [tool.ruff]
 line-length = 100
 
+[tool.mypy]
+explicit_package_bases = true
+mypy_path = "."
+
 [dependency-groups]
 dev = [
     "mypy>=1.18.2",
