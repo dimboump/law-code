@@ -1,8 +1,11 @@
 import json
 from enum import Enum
+from functools import lru_cache
 from typing import Any, Optional
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field, create_model, field_validator
+
+from config import MQM_PROMPTS
 
 
 # ============================================================================
@@ -31,10 +34,42 @@ class ErrorCategory(str, Enum):
 
 
 # ============================================================================
-# MQM ERROR MODEL
+# TOKEN INFO (where in a given text an error is located)
 # ============================================================================
-class MQMError(BaseModel):
+class TokenInfo(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    token_index: Optional[list[int]] = Field(
+        None,
+        description="The position of a single or adjacent words in the text (word offset, 0-indexed)",
+    )
+    character_span: Optional[list[int]] = Field(
+        default_factory=lambda: [],
+        description="List of start and end positions in text (character offsets, 0-indexed)",
+    )
+    token: Optional[str] = Field(
+        None, description="The token(s) (single or adjacent full words) in question in the text"
+    )
+
+    # Checked here instead of with `Field(ge=0)` so that no `minimum` keyword ends up in the
+    # schema sent to OpenAI (strict mode is picky about unsupported keywords).
+    @field_validator("token_index", "character_span")
+    @classmethod
+    def _non_negative(cls, value: Optional[list[int]]) -> Optional[list[int]]:
+        if value is not None and any(v < 0 for v in value):
+            raise ValueError("offsets must be >= 0")
+        return value
+
+
+# ============================================================================
+# SCENARIO-DEPENDENT MODELS
+# ============================================================================
+class MQMErrorBase(BaseModel):
     # Represents a single MQM error annotation with hierarchical error taxonomy.
+    # The span fields (in_source / in_reference / in_target) are NOT declared here: they are
+    # added by `build_annotation_model` depending on the scenario, so that the LLM is only ever
+    # shown the fields that make sense for it.
+    model_config = ConfigDict(extra="forbid")
 
     # Error classification
     category: ErrorCategory = Field()  # description="Top-level error category (Level 0)")
@@ -42,39 +77,53 @@ class MQMError(BaseModel):
     # Severity
     severity: Severity = Field()  # description="Error severity: neutral/minor/major/critical")
 
-    class TokenInfo(BaseModel):
-        token_index: Optional[list[int]] = Field(
-            None,
-            ge=0,
-            description="The position of a single or adjacent words in the text (word offset, 0-indexed)",
-        )
-        character_span: Optional[list[int]] = Field(
-            default_factory=lambda: [],
-            description="List of start and end positions in text (character offsets, 0-indexed)",
-        )
-        token: Optional[str] = Field(
-            None, description="The token(s) (single or adjacent full words) in question in the text"
-        )
 
-    in_source: TokenInfo
-    in_target: TokenInfo
-
-
-# ============================================================================
-# DOCUMENT-LEVEL ANNOTATION MODEL
-# ============================================================================
-class MQMAnnotation(BaseModel):
+class MQMAnnotationBase(BaseModel):
     # """Complete MQM annotation for a translation segment or document."""
+    model_config = ConfigDict(extra="forbid")  # additionalProperties: false, mandatory by OpenAI
 
-    errors: list[MQMError] = Field(
-        default_factory=list, description="List of identified MQM errors"
-    )
 
-    model_config = {
-        "json_schema_extra": {
-            "additionalProperties": False,  # mandatory by OpenAI
-        }
+# Scenario letter (as used in the MQM_PROMPTS keys, e.g. "S-R-T") -> (field name, model name,
+# description). The description lives on a dedicated TokenInfo subclass rather than on the field:
+# a field-level description would be emitted next to the `$ref`, which OpenAI strict mode rejects.
+SPAN_FIELDS: dict[str, tuple[str, str, str]] = {
+    "S": ("in_source", "SourceSpan", "Location of the error in the source text"),
+    "R": ("in_reference", "ReferenceSpan", "Location of the error in the reference translation"),
+    "T": ("in_target", "TargetSpan", "Location of the error in the translation being evaluated"),
+}
+
+
+def parse_scenario(scenario: str) -> tuple[str, ...]:
+    """Split a scenario key such as "S-R-T" into its parts, validating it against config."""
+    if scenario not in MQM_PROMPTS:
+        raise ValueError(f"Unknown MQM scenario {scenario!r}; expected one of {list(MQM_PROMPTS)}")
+    return tuple(scenario.split("-"))
+
+
+@lru_cache(maxsize=None)
+def build_annotation_model(scenario: str) -> type[MQMAnnotationBase]:
+    """
+    Build the MQM annotation model for a scenario ("T", "S-T", "R-T" or "S-R-T").
+
+    Each error only has span fields for the texts that exist in the scenario, e.g. `in_reference`
+    is absent from "S-T", so the LLM cannot populate it (and validation rejects it if it tries).
+    """
+    parts = parse_scenario(scenario)
+    span_fields: dict[str, Any] = {
+        field_name: (create_model(model_name, __base__=TokenInfo, __doc__=description), ...)
+        for letter, (field_name, model_name, description) in SPAN_FIELDS.items()  # S, R, T order
+        if letter in parts
     }
+
+    error_model = create_model("MQMError", __base__=MQMErrorBase, **span_fields)
+    return create_model(
+        "MQMAnnotation",
+        __base__=MQMAnnotationBase,
+        errors=(
+            list[error_model],  # type: ignore
+            Field(default_factory=list, description="List of identified MQM errors"),
+        ),
+    )
 
 
 def get_openai_schema(model_class: type[BaseModel]) -> dict[str, Any]:
@@ -92,11 +141,18 @@ def get_openai_schema(model_class: type[BaseModel]) -> dict[str, Any]:
     Returns:
         dict[str, Any]: The OpenAI-compliant JSON schema for an LLM's response format.
     """
-    schema = model_class.model_json_schema(ref_template="#/definitions/{model}")
+    # Default ref_template ("#/$defs/{model}") so that every $ref resolves to the `$defs`
+    # block Pydantic emits.
+    schema = model_class.model_json_schema()
 
     def fix_node(node: dict):
         if not isinstance(node, dict):
             return
+
+        # OpenAI strict mode: a $ref cannot have sibling keywords (e.g. description)
+        if "$ref" in node:
+            for key in [k for k in node if k != "$ref"]:
+                del node[key]
 
         # Objects must have additionalProperties: false
         if node.get("type") == "object":
@@ -125,6 +181,14 @@ def get_openai_schema(model_class: type[BaseModel]) -> dict[str, Any]:
     return schema
 
 
+@lru_cache(maxsize=None)
+def get_scenario_schema(scenario: str) -> dict[str, Any]:
+    """OpenAI-compliant response schema for a scenario. Cached, so treat it as read-only."""
+    return get_openai_schema(build_annotation_model(scenario))
+
+
 if __name__ == "__main__":
-    mqm = MQMAnnotation()
-    print(json.dumps(get_openai_schema(MQMAnnotation), ensure_ascii=False, indent=2))
+    for scenario in MQM_PROMPTS:
+        sep = "#" * 10 * len(scenario)
+        print(sep, f"Scenario {scenario}", sep, sep="\n", end="\n\n")
+        print(json.dumps(get_scenario_schema(scenario), ensure_ascii=False, indent=2), end="\n\n")

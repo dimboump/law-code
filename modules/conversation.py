@@ -7,6 +7,7 @@ import pandas as pd
 import streamlit as st
 
 from modules.models import GPT
+from modules.mqm import parse_scenario
 
 type Message = dict[str, str]
 
@@ -53,11 +54,10 @@ class ConversationHandler:
         system_prompt = self.get_system_prompt()
         print(f"Got {system_prompt=}")
 
-        scenario = "S-T"
-        if "reference:" in system_prompt:
-            scenario = (
-                "S-R-T" if "source:" in system_prompt and "translation:" in system_prompt else "R-T"
-            )
+        # Same scenario the response schema was built from (see `ViewsManager.scenario`)
+        scenario = st.session_state.get("scenario", "S-T")
+        parts = parse_scenario(scenario)
+        has_source, has_reference, has_target = "S" in parts, "R" in parts, "T" in parts
         print(f"Got {scenario=}")
 
         for msg in st.session_state.messages:
@@ -77,34 +77,42 @@ class ConversationHandler:
                     "test_id": test_id,
                     "test_scenario": scenario,
                     "error_id": uuid4().hex,
-                    "source_language": (
-                        prompt_placeholders["src_lang"] if "S-" in scenario else np.nan
-                    ),
-                    "target_language": (
-                        prompt_placeholders["tgt_lang"] if "-T" in scenario else np.nan
-                    ),
+                    "source_language": (prompt_placeholders["src_lang"] if has_source else np.nan),
+                    "target_language": (prompt_placeholders["tgt_lang"] if has_target else np.nan),
                     "reference_language": (
-                        prompt_placeholders["tgt_lang"] if "R-" in scenario else np.nan
+                        prompt_placeholders["tgt_lang"] if has_reference else np.nan
                     ),
-                    "source_text": (prompt_placeholders["source"] if "S-" in scenario else np.nan),
-                    "target_text": (
-                        prompt_placeholders["translation"] if "-T" in scenario else np.nan
-                    ),
+                    "source_text": (prompt_placeholders["source"] if has_source else np.nan),
+                    "target_text": (prompt_placeholders["translation"] if has_target else np.nan),
                     "reference_text": (
-                        prompt_placeholders["reference"] if "R-" in scenario else np.nan
+                        prompt_placeholders["reference"] if has_reference else np.nan
                     ),
                     "error_category": err["category"],
                     "severity": err["severity"],
-                    "source_tokens": err["in_source"]["token"],
-                    "source_tokens_index": err["in_source"]["token_index"],
-                    "source_character_span": err["in_source"]["character_span"],
-                    "target_tokens": err["in_target"]["token"],
-                    "target_tokens_index": err["in_target"]["token_index"],
-                    "target_character_span": err["in_target"]["character_span"],
+                    # Keep all span columns in every scenario so exports stay comparable;
+                    # spans that do not exist in the scenario come out as NaN.
+                    **self.get_span_columns(err, "in_source", "source"),
+                    **self.get_span_columns(err, "in_reference", "reference"),
+                    **self.get_span_columns(err, "in_target", "target"),
                 }
                 rows.append(row)
                 print(f"{rows=}")
             return pd.DataFrame(rows).reset_index(drop=True)
+
+    @staticmethod
+    def get_span_columns(err: dict, key: str, prefix: str) -> dict:
+        info = err.get(key)
+        if info is None:
+            return {
+                f"{prefix}_tokens": np.nan,
+                f"{prefix}_tokens_index": np.nan,
+                f"{prefix}_character_span": np.nan,
+            }
+        return {
+            f"{prefix}_tokens": info["token"],
+            f"{prefix}_tokens_index": info["token_index"],
+            f"{prefix}_character_span": info["character_span"],
+        }
 
     def to_excel(self, df: pd.DataFrame) -> bytes:
         output = BytesIO()

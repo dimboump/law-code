@@ -9,14 +9,18 @@ from openai.types.responses.response_text_config_param import ResponseTextConfig
 
 from config import DEFAULT_SYSTEM_PROMPT, ENV, MQM_PROMPTS
 from modules.models import GPT
-from modules.mqm import MQMAnnotation, get_openai_schema
-
-MQM_RESPONSE_SCHEMA = get_openai_schema(MQMAnnotation)
+from modules.mqm import get_scenario_schema
 
 
 class ViewsManager:
     def __init__(self) -> None:
         self.system_prompt = DEFAULT_SYSTEM_PROMPT
+
+    @property
+    def scenario(self) -> str:
+        return st.session_state.get(
+            "scenario", next(iter(MQM_PROMPTS))
+        )  # set in `get_system_prompt_area`
 
     def get_main_view(self) -> None:
         with st.sidebar:
@@ -88,7 +92,7 @@ class ViewsManager:
             )
             if st.session_state["structured_output"]:
                 st.session_state.conversation_handler.count_tokens(
-                    json.dumps(MQM_RESPONSE_SCHEMA, ensure_ascii=False, indent=2),
+                    json.dumps(get_scenario_schema(self.scenario), ensure_ascii=False, indent=2),
                     model=st.session_state.model_options["openai_model"],
                     role="json",
                 )
@@ -114,9 +118,7 @@ class ViewsManager:
 
     def get_system_prompt_area(self):
         if st.session_state.get("structured_output", False):
-            scenario = st.radio(
-                "Σενάριο MQM:", options=["T", "S-T", "R-T", "S-R-T"], key="scenario"
-            )
+            scenario = st.radio("Σενάριο MQM:", options=list(MQM_PROMPTS), key="scenario")
             system_prompt = MQM_PROMPTS[scenario].strip()
         else:
             if st.session_state.get("prompt_placeholders", []):
@@ -212,7 +214,7 @@ class ViewsManager:
                         "type": "json_schema",
                         "name": "mqm_annotation",
                         "strict": True,
-                        "schema": MQM_RESPONSE_SCHEMA,
+                        "schema": get_scenario_schema(self.scenario),
                     }
                 }
             else:
