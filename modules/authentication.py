@@ -1,9 +1,11 @@
 import streamlit as st
 
+from config import DISABLE_PASSWORD
+
 
 class AuthenticationManager:
     def __init__(self):
-        if not self.check_password():
+        if not DISABLE_PASSWORD and not self.check_password():
             st.stop()
 
     def check_password(self):

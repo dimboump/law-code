@@ -12,6 +12,12 @@ try:
 except OSError:
     ENV = "PROD"
 
+# Set DISABLE_PASSWORD=true in .env to skip the password locally (always ignored in PROD)
+DISABLE_PASSWORD = ENV == "DEV" and os.getenv("DISABLE_PASSWORD", "").strip().lower() in (
+    "1",
+    "true",
+)
+
 OPENAI_MODEL = os.getenv("OPENAI_MODEL", "")
 OPENAI_API_KEY = os.getenv("OPENAI_API_KEY", "")
 MQM_MAX_OUTPUT_TOKENS = 4_000  # cap on runaway JSON responses
