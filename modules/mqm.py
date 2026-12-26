@@ -39,24 +39,32 @@ class ErrorCategory(str, Enum):
 class TokenInfo(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
-    token_index: Optional[list[int]] = Field(
-        None,
-        description="The position of a single or adjacent words in the text (word offset, 0-indexed)",
-    )
-    character_span: Optional[list[int]] = Field(
-        default_factory=lambda: [],
-        description="List of start and end positions in text (character offsets, 0-indexed)",
-    )
+    # Offsets are plain integers, not lists: the LLM can get stuck counting inside an unbounded
+    # list[int] until it hits the output limit, which truncates the JSON.
+    # `token` comes first so that the LLM has written the words before locating them.
     token: Optional[str] = Field(
         None, description="The token(s) (single or adjacent full words) in question in the text"
+    )
+    token_start: Optional[int] = Field(
+        None, description="Position of the first word of the token(s) (word offset, 0-indexed)"
+    )
+    token_end: Optional[int] = Field(
+        None,
+        description="Position of the last word of the token(s), inclusive (word offset, 0-indexed)",
+    )
+    character_start: Optional[int] = Field(
+        None, description="Start position in the text (character offset, 0-indexed)"
+    )
+    character_end: Optional[int] = Field(
+        None, description="End position in the text (character offset, 0-indexed)"
     )
 
     # Checked here instead of with `Field(ge=0)` so that no `minimum` keyword ends up in the
     # schema sent to OpenAI (strict mode is picky about unsupported keywords).
-    @field_validator("token_index", "character_span")
+    @field_validator("token_start", "token_end", "character_start", "character_end")
     @classmethod
-    def _non_negative(cls, value: Optional[list[int]]) -> Optional[list[int]]:
-        if value is not None and any(v < 0 for v in value):
+    def _non_negative(cls, value: Optional[int]) -> Optional[int]:
+        if value is not None and value < 0:
             raise ValueError("offsets must be >= 0")
         return value
 

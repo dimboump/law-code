@@ -14,6 +14,7 @@ except OSError:
 
 OPENAI_MODEL = os.getenv("OPENAI_MODEL", "")
 OPENAI_API_KEY = os.getenv("OPENAI_API_KEY", "")
+MQM_MAX_OUTPUT_TOKENS = 4_000  # cap on runaway JSON responses
 DEFAULT_SYSTEM_PROMPT = "You are a helpful assistant."
 
 MQM_BASE_PROMPT = """\

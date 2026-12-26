@@ -7,7 +7,7 @@ import streamlit as st
 from openai import OpenAI
 from openai.types.responses.response_text_config_param import ResponseTextConfigParam
 
-from config import DEFAULT_SYSTEM_PROMPT, ENV, MQM_PROMPTS
+from config import DEFAULT_SYSTEM_PROMPT, ENV, MQM_MAX_OUTPUT_TOKENS, MQM_PROMPTS
 from modules.models import GPT
 from modules.mqm import get_scenario_schema
 
@@ -226,6 +226,9 @@ class ViewsManager:
                 input=st.session_state.messages,
                 temperature=st.session_state.model_options["temperature"],
                 text=response_format,  # type: ignore
+                max_output_tokens=(
+                    MQM_MAX_OUTPUT_TOKENS if st.session_state["structured_output"] else None
+                ),
             )
 
             if response.usage:
@@ -235,6 +238,15 @@ class ViewsManager:
                     f"Sent **{response.usage.input_tokens}** and "
                     f"received **{response.usage.output_tokens}** tokens."
                 )
+
+            # A truncated response is not valid JSON: keep it (and its prompt) out of the history
+            if response.status == "incomplete":
+                details = response.incomplete_details
+                reason = details.reason if details else "unknown"
+                print(f"INCOMPLETE LLM RESPONSE ({reason}):", response.output_text, sep="\n")
+                st.session_state.messages.pop()
+                st.error(f"Η απάντηση του μοντέλου δεν ολοκληρώθηκε ({reason}). Δοκίμασε ξανά.")
+                st.stop()
 
             msg = response.output_text
             st.session_state.conversation_handler.add_message({"role": "assistant", "content": msg})

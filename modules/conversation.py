@@ -108,10 +108,20 @@ class ConversationHandler:
                 f"{prefix}_tokens_index": np.nan,
                 f"{prefix}_character_span": np.nan,
             }
+
+        # Exported as lists, like before the LLM returned start/end offsets
+        token_start, token_end = info["token_start"], info["token_end"]
+        char_start, char_end = info["character_start"], info["character_end"]
         return {
             f"{prefix}_tokens": info["token"],
-            f"{prefix}_tokens_index": info["token_index"],
-            f"{prefix}_character_span": info["character_span"],
+            f"{prefix}_tokens_index": (
+                None
+                if token_start is None or token_end is None
+                else list(range(token_start, token_end + 1))
+            ),
+            f"{prefix}_character_span": (
+                [] if char_start is None or char_end is None else [char_start, char_end]
+            ),
         }
 
     def to_excel(self, df: pd.DataFrame) -> bytes:
